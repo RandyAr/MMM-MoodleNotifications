@@ -1,0 +1,18 @@
+{
+	"name": "mmm-moodlenotifications",
+	"version": "1.0.0",
+	"description": "MagicMirror² module that displays unread Moodle notification counts per course per student.",
+	"main": "node_helper.js",
+	"keywords": [
+		"magicmirror",
+		"moodle",
+		"notifications",
+		"smart-mirror"
+	],
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/RandyAr/MMM-MoodleNotifications"
+	},
+	"author": "RandyAr",
+	"license": "MIT"
+}

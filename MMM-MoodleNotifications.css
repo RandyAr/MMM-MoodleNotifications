@@ -1,0 +1,83 @@
+.mmm-moodle {
+	color: #ffffff;
+	font-family: "Roboto", sans-serif;
+}
+
+.mmm-moodle .student {
+	margin-bottom: 12px;
+}
+
+.mmm-moodle .student-name {
+	font-weight: bold;
+	font-size: 1.1em;
+	margin-bottom: 4px;
+	padding-bottom: 4px;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+.mmm-moodle .course {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	padding: 2px 0;
+	padding-left: 10px;
+}
+
+.mmm-moodle .course-name {
+	opacity: 0.8;
+}
+
+.mmm-moodle .course-count.unread {
+	color: #FF9800;
+	font-weight: bold;
+	min-width: 24px;
+	text-align: right;
+}
+
+.mmm-moodle .course-count.read {
+	color: #4CAF50;
+	opacity: 0.6;
+	min-width: 24px;
+	text-align: right;
+}
+
+.mmm-moodle .all-read {
+	color: #4CAF50;
+	opacity: 0.7;
+	font-style: italic;
+	padding-left: 10px;
+}
+
+.mmm-moodle .last-update {
+	margin-top: 8px;
+	font-size: 0.8em;
+	opacity: 0.4;
+	text-align: right;
+}
+
+.mmm-moodle .student-total {
+	font-size: 0.85em;
+	opacity: 0.5;
+	margin-left: 8px;
+	font-weight: normal;
+}
+
+.mmm-moodle .highlight {
+	animation: moodle-flash 2s ease-out;
+}
+
+@keyframes moodle-flash {
+	0% { background-color: rgba(255, 152, 0, 0.3); }
+	100% { background-color: transparent; }
+}
+
+.mmm-moodle .error {
+	color: #F44336;
+	font-size: 0.9em;
+	padding-left: 10px;
+}
+
+.mmm-moodle .loading {
+	color: #999;
+	font-style: italic;
+}
