@@ -29,7 +29,8 @@ module.exports = NodeHelper.create({
 				const data = await this.fetchStudentData(
 					config.moodleUrl,
 					student,
-					config.maxCoursesPerStudent
+					config.maxCoursesPerStudent,
+					config.displayMode
 				);
 				results.push(data);
 			} catch (err) {
@@ -41,7 +42,8 @@ module.exports = NodeHelper.create({
 					name: student.name,
 					error: err.message,
 					courses: [],
-					totalUnread: 0
+					totalUnread: 0,
+					totalIncomplete: 0
 				});
 			}
 		}
@@ -52,41 +54,56 @@ module.exports = NodeHelper.create({
 		});
 	},
 
-	fetchStudentData: async function (moodleUrl, student, maxCourses) {
+	fetchStudentData: async function (moodleUrl, student, maxCourses, displayMode) {
 		// Get courses (from cache or API)
 		const courses = await this.getCourses(moodleUrl, student);
 
-		// Get unread notifications
-		const notifications = await this.getNotifications(moodleUrl, student);
+		const needsNotifications = displayMode === "notifications" || displayMode === "both";
+		const needsCompletion = displayMode === "completion" || displayMode === "both";
 
-		// Count unread notifications per course
-		const unreadByCourse = this.mapNotificationsToCourses(
-			notifications,
-			courses
-		);
+		// Get unread notifications per course
+		let unreadByCourse = {};
+		if (needsNotifications) {
+			const notifications = await this.getNotifications(moodleUrl, student);
+			unreadByCourse = this.mapNotificationsToCourses(notifications, courses);
+		}
 
-		// Build course list with unread counts
+		// Get incomplete activities per course
+		let incompleteByCourse = {};
+		if (needsCompletion) {
+			incompleteByCourse = await this.getCompletionForAllCourses(
+				moodleUrl,
+				student,
+				courses
+			);
+		}
+
+		// Build course list
 		const courseList = courses.slice(0, maxCourses).map((course) => ({
 			id: course.id,
 			name: course.fullname || course.shortname,
-			unread: unreadByCourse[course.id] || 0
+			unread: unreadByCourse[course.id] || 0,
+			incomplete: incompleteByCourse[course.id] || 0
 		}));
 
 		// Add "General" bucket if there are unmapped notifications
-		if (unreadByCourse["general"] > 0) {
+		if (needsNotifications && unreadByCourse["general"] > 0) {
 			courseList.push({
 				id: "general",
 				name: "General",
-				unread: unreadByCourse["general"]
+				unread: unreadByCourse["general"],
+				incomplete: 0
 			});
 		}
 
 		const totalUnread = courseList.reduce((sum, c) => sum + c.unread, 0);
+		const totalIncomplete = courseList.reduce((sum, c) => sum + c.incomplete, 0);
 
 		return {
 			name: student.name,
 			courses: courseList,
 			totalUnread: totalUnread,
+			totalIncomplete: totalIncomplete,
 			error: null
 		};
 	},
@@ -146,6 +163,54 @@ module.exports = NodeHelper.create({
 		// Filter to unread only
 		const notifications = data.notifications || [];
 		return notifications.filter((n) => !n.read);
+	},
+
+	getCompletionForAllCourses: async function (moodleUrl, student, courses) {
+		const incompleteByCourse = {};
+
+		for (const course of courses) {
+			try {
+				const count = await this.getCompletionStatus(
+					moodleUrl,
+					student,
+					course.id
+				);
+				incompleteByCourse[course.id] = count;
+			} catch (err) {
+				console.error(
+					`[MMM-MoodleNotifications] Error fetching completion for course ${course.id} (${student.name}):`,
+					err.message
+				);
+				// Skip this course on error rather than failing the whole student
+				incompleteByCourse[course.id] = 0;
+			}
+		}
+
+		return incompleteByCourse;
+	},
+
+	getCompletionStatus: async function (moodleUrl, student, courseId) {
+		const params = new URLSearchParams({
+			wstoken: student.token,
+			wsfunction: "core_completion_get_activities_completion_status",
+			moodlewsrestformat: "json",
+			courseid: courseId,
+			userid: student.userId
+		});
+
+		const data = await this.moodleApiCall(moodleUrl, params);
+
+		if (data.exception) {
+			// Completion tracking may not be enabled for this course
+			if (data.errorcode === "nocompletiontrackingenabled") {
+				return 0;
+			}
+			throw new Error(data.message || "Failed to fetch completion status");
+		}
+
+		const statuses = data.statuses || [];
+		// Count activities where tracking is enabled (1) and state is incomplete (0)
+		return statuses.filter((s) => s.tracking === 1 && s.state === 0).length;
 	},
 
 	mapNotificationsToCourses: function (notifications, courses) {

@@ -41,6 +41,24 @@
 	text-align: right;
 }
 
+.mmm-moodle .course-count.incomplete {
+	color: #42A5F5;
+	font-weight: bold;
+	min-width: 24px;
+	text-align: right;
+	font-size: 0.9em;
+}
+
+.mmm-moodle .course-counts-both {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+}
+
+.mmm-moodle .course-counts-both .course-count {
+	min-width: auto;
+}
+
 .mmm-moodle .all-read {
 	color: #4CAF50;
 	opacity: 0.7;
