@@ -6,7 +6,8 @@ Module.register("MMM-MoodleNotifications", {
 		showCoursesWithZero: true,
 		maxCoursesPerStudent: 10,
 		showLastUpdate: true,
-		animateChanges: true
+		animateChanges: true,
+		displayMode: "notifications" // "notifications" | "completion" | "both"
 	},
 
 	// Internal state
@@ -47,10 +48,15 @@ Module.register("MMM-MoodleNotifications", {
 		}
 		for (const student of this.config.students) {
 			if (!student.name || !student.token || !student.userId) {
-				this.error = `Invalid student config: each student needs name, token, and userId.`;
+				this.error = "Invalid student config: each student needs name, token, and userId.";
 				Log.error("[MMM-MoodleNotifications] " + this.error);
 				return false;
 			}
+		}
+		// Validate displayMode
+		const validModes = ["notifications", "completion", "both"];
+		if (!validModes.includes(this.config.displayMode)) {
+			this.config.displayMode = "notifications";
 		}
 		// Enforce minimum update interval
 		if (this.config.updateIntervalMs < 60000) {
@@ -95,17 +101,35 @@ Module.register("MMM-MoodleNotifications", {
 			if (!student.courses) continue;
 			for (const course of student.courses) {
 				const key = student.name + "_" + course.id;
-				this.previousCounts[key] = course.unread;
+				this.previousCounts[key] = {
+					unread: course.unread,
+					incomplete: course.incomplete
+				};
 			}
 		}
 	},
 
-	hasCountChanged: function (studentName, courseId, currentUnread) {
-		const key = studentName + "_" + courseId;
-		return (
-			key in this.previousCounts &&
-			this.previousCounts[key] !== currentUnread
-		);
+	hasCountChanged: function (studentName, course) {
+		const key = studentName + "_" + course.id;
+		if (!(key in this.previousCounts)) return false;
+		const prev = this.previousCounts[key];
+		return prev.unread !== course.unread || prev.incomplete !== course.incomplete;
+	},
+
+	// Returns the total "active" count for a student based on displayMode
+	getStudentTotal: function (student) {
+		const mode = this.config.displayMode;
+		if (mode === "notifications") return student.totalUnread;
+		if (mode === "completion") return student.totalIncomplete;
+		return student.totalUnread + student.totalIncomplete;
+	},
+
+	// Returns true if a course has anything pending based on displayMode
+	courseHasPending: function (course) {
+		const mode = this.config.displayMode;
+		if (mode === "notifications") return course.unread > 0;
+		if (mode === "completion") return course.incomplete > 0;
+		return course.unread > 0 || course.incomplete > 0;
 	},
 
 	getDom: function () {
@@ -169,10 +193,11 @@ Module.register("MMM-MoodleNotifications", {
 		nameDiv.className = "student-name";
 		nameDiv.textContent = student.name;
 
-		if (student.totalUnread > 0) {
+		const total = this.getStudentTotal(student);
+		if (total > 0) {
 			const totalSpan = document.createElement("span");
 			totalSpan.className = "student-total";
-			totalSpan.textContent = "(" + student.totalUnread + ")";
+			totalSpan.textContent = "(" + total + ")";
 			nameDiv.appendChild(totalSpan);
 		}
 
@@ -196,8 +221,8 @@ Module.register("MMM-MoodleNotifications", {
 			return studentDiv;
 		}
 
-		// All read shortcut
-		if (student.totalUnread === 0) {
+		// All done shortcut
+		if (total === 0) {
 			const allRead = document.createElement("div");
 			allRead.className = "all-read";
 			allRead.textContent = "\u2713 Todo al d\u00eda";
@@ -207,7 +232,9 @@ Module.register("MMM-MoodleNotifications", {
 
 		// Render courses
 		for (const course of student.courses) {
-			if (!this.config.showCoursesWithZero && course.unread === 0) {
+			const hasPending = this.courseHasPending(course);
+
+			if (!this.config.showCoursesWithZero && !hasPending) {
 				continue;
 			}
 
@@ -217,7 +244,7 @@ Module.register("MMM-MoodleNotifications", {
 			// Check if count changed for animation
 			if (
 				this.config.animateChanges &&
-				this.hasCountChanged(student.name, course.id, course.unread)
+				this.hasCountChanged(student.name, course)
 			) {
 				courseDiv.classList.add("highlight");
 			}
@@ -225,21 +252,78 @@ Module.register("MMM-MoodleNotifications", {
 			const nameSpan = document.createElement("span");
 			nameSpan.className = "course-name";
 			nameSpan.textContent = course.name;
-
-			const countSpan = document.createElement("span");
-			if (course.unread > 0) {
-				countSpan.className = "course-count unread";
-				countSpan.textContent = course.unread;
-			} else {
-				countSpan.className = "course-count read";
-				countSpan.textContent = "\u2713";
-			}
-
 			courseDiv.appendChild(nameSpan);
-			courseDiv.appendChild(countSpan);
+
+			this.renderCourseCount(courseDiv, course);
 			studentDiv.appendChild(courseDiv);
 		}
 
 		return studentDiv;
+	},
+
+	renderCourseCount: function (courseDiv, course) {
+		const mode = this.config.displayMode;
+
+		if (mode === "notifications") {
+			this.appendCountBadge(courseDiv, course.unread, null);
+		} else if (mode === "completion") {
+			this.appendCompletionBadge(courseDiv, course.incomplete);
+		} else {
+			// "both" mode — show side by side
+			this.appendBothBadges(courseDiv, course.unread, course.incomplete);
+		}
+	},
+
+	appendCountBadge: function (courseDiv, unread) {
+		const countSpan = document.createElement("span");
+		if (unread > 0) {
+			countSpan.className = "course-count unread";
+			countSpan.textContent = unread;
+		} else {
+			countSpan.className = "course-count read";
+			countSpan.textContent = "\u2713";
+		}
+		courseDiv.appendChild(countSpan);
+	},
+
+	appendCompletionBadge: function (courseDiv, incomplete) {
+		const countSpan = document.createElement("span");
+		if (incomplete > 0) {
+			countSpan.className = "course-count incomplete";
+			countSpan.textContent = incomplete + " pendiente" + (incomplete !== 1 ? "s" : "");
+		} else {
+			countSpan.className = "course-count read";
+			countSpan.textContent = "\u2713";
+		}
+		courseDiv.appendChild(countSpan);
+	},
+
+	appendBothBadges: function (courseDiv, unread, incomplete) {
+		const container = document.createElement("span");
+		container.className = "course-counts-both";
+
+		if (unread === 0 && incomplete === 0) {
+			const check = document.createElement("span");
+			check.className = "course-count read";
+			check.textContent = "\u2713";
+			courseDiv.appendChild(check);
+			return;
+		}
+
+		if (unread > 0) {
+			const badge = document.createElement("span");
+			badge.className = "course-count unread";
+			badge.textContent = unread + "\uD83D\uDD14";
+			container.appendChild(badge);
+		}
+
+		if (incomplete > 0) {
+			const badge = document.createElement("span");
+			badge.className = "course-count incomplete";
+			badge.textContent = incomplete + "\uD83D\uDCCB";
+			container.appendChild(badge);
+		}
+
+		courseDiv.appendChild(container);
 	}
 });
