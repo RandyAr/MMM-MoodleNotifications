@@ -11,6 +11,13 @@ module.exports = NodeHelper.create({
 	courseCacheTimestamp: 0,
 	courseCacheMaxAge: 3600000, // 1 hour
 
+	// core_enrol_get_users_courses and the completion endpoint can take well
+	// over 15s on a loaded Moodle or a flaky connection, so allow plenty of
+	// time and retry once before giving up on a student.
+	requestTimeoutMs: 30000,
+	maxRetries: 1,
+	retryDelayMs: 2000,
+
 	start: function () {
 		console.log("[MMM-MoodleNotifications] Node helper started.");
 	},
@@ -127,7 +134,20 @@ module.exports = NodeHelper.create({
 			userid: student.userId
 		});
 
-		const data = await this.moodleApiCall(moodleUrl, params);
+		let data;
+		try {
+			data = await this.moodleApiCallWithRetry(moodleUrl, params);
+		} catch (err) {
+			// Fall back to a stale cached course list rather than losing the
+			// whole student to a transient network error.
+			if (this.courseCache[cacheKey]) {
+				console.log(
+					`[MMM-MoodleNotifications] ${err.message} — using cached course list for ${student.name}`
+				);
+				return this.courseCache[cacheKey];
+			}
+			throw err;
+		}
 
 		if (data.exception) {
 			throw new Error(data.message || "Failed to fetch courses");
@@ -154,7 +174,7 @@ module.exports = NodeHelper.create({
 			offset: 0
 		});
 
-		const data = await this.moodleApiCall(moodleUrl, params);
+		const data = await this.moodleApiCallWithRetry(moodleUrl, params);
 
 		if (data.exception) {
 			throw new Error(data.message || "Failed to fetch notifications");
@@ -198,7 +218,7 @@ module.exports = NodeHelper.create({
 			userid: student.userId
 		});
 
-		const data = await this.moodleApiCall(moodleUrl, params);
+		const data = await this.moodleApiCallWithRetry(moodleUrl, params);
 
 		if (data.exception) {
 			// Completion tracking may not be enabled for this course
@@ -267,6 +287,30 @@ module.exports = NodeHelper.create({
 		return null;
 	},
 
+	moodleApiCallWithRetry: async function (moodleUrl, params) {
+		let lastError;
+
+		for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+			try {
+				return await this.moodleApiCall(moodleUrl, params);
+			} catch (err) {
+				lastError = err;
+				if (attempt < this.maxRetries) {
+					console.log(
+						`[MMM-MoodleNotifications] ${err.message} — retrying in ${this.retryDelayMs}ms`
+					);
+					await this.delay(this.retryDelayMs);
+				}
+			}
+		}
+
+		throw lastError;
+	},
+
+	delay: function (ms) {
+		return new Promise((resolve) => setTimeout(resolve, ms));
+	},
+
 	moodleApiCall: function (moodleUrl, params) {
 		return new Promise((resolve, reject) => {
 			const requestUrl = `${moodleUrl}/webservice/rest/server.php?${params.toString()}`;
@@ -293,7 +337,7 @@ module.exports = NodeHelper.create({
 				reject(new Error(`Network error: ${err.message}`));
 			});
 
-			req.setTimeout(15000, () => {
+			req.setTimeout(this.requestTimeoutMs, () => {
 				req.destroy();
 				reject(new Error("Request timeout"));
 			});
